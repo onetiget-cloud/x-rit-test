@@ -1,0 +1,6 @@
+{
+  "name": "SafeRoute",
+  "description": "Bakı üçün ağıllı GPS naviqasiya, hava və risk analizi, qəza/SOS xəbərdarlığı, oflayn xəritə və 72 saatlıq səfər tarixçəsi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
