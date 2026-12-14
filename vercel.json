@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "name": "saferoute",
+  "public": true,
+  "cleanUrls": true,
+  "outputDirectory": "web",
+  "buildCommand": "",
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

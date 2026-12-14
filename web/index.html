@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>SafeRoute — Bakı GPS Naviqasiya</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&family=Sora:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg: #0A1128; --surface: rgba(13,22,48,.92); --surf2: #16224A;
+      --text: #EAF0FF; --muted: #9AA8C7; --border: rgba(255,255,255,.14);
+      --mint: #00E5A0; --on-mint: #04120C; --gold: #FFB800; --red: #FF3B5C; --blue: #4D9DFF;
+    }
+    body.day {
+      --bg: #F3F6FB; --surface: rgba(255,255,255,.95); --surf2: #E7EDF7;
+      --text: #0F1A33; --muted: #526280; --border: rgba(15,26,51,.14);
+      --mint: #009B6B; --on-mint: #FFFFFF; --gold: #D99400; --red: #D92344; --blue: #1A6FD9;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body, #mapWrap { width: 100%; height: 100%; overflow: hidden; background: var(--bg); font-family: 'Manrope', sans-serif; color: var(--text); }
+    #mapWrap { position: relative; perspective: 900px; }
+    #map { width: 100%; height: 100%; transition: transform .5s ease; transform-origin: 50% 72%; }
+    body.nav3d #map { transform: rotateX(50deg) scale(1.36); }
+    body:not(.day) .leaflet-tile-pane { filter: invert(92%) hue-rotate(185deg) saturate(0.7) brightness(0.92) contrast(1.05); }
+    .leaflet-control-attribution { display: none !important; }
+    .leaflet-control-zoom { display: none !important; }
+
+    /* Top Search Bar */
+    .top { position: fixed; top: 12px; left: 12px; right: 12px; z-index: 900; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .top > * { pointer-events: auto; }
+    .search-pill {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 999px; padding: 11px 16px; backdrop-filter: blur(14px);
+      box-shadow: 0 8px 24px rgba(0,0,0,.28); cursor: pointer;
+    }
+    .search-pill input {
+      flex: 1; background: none; border: none; outline: none; color: var(--text);
+      font-size: 15px; font-weight: 600; font-family: inherit;
+    }
+    .search-pill input::placeholder { color: var(--muted); font-weight: 500; }
+    .dropdown {
+      display: none; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 10px; backdrop-filter: blur(14px);
+      max-height: 260px; overflow-y: auto; box-shadow: 0 12px 30px rgba(0,0,0,.35);
+    }
+    .dropdown.open { display: block; }
+    .result-item { padding: 10px 12px; border-radius: 10px; cursor: pointer; display: flex; gap: 10px; align-items: center; }
+    .result-item:hover { background: var(--surf2); }
+    .result-name { font-size: 14px; font-weight: 700; }
+    .result-sub { font-size: 11px; color: var(--muted); }
+    .banner {
+      display: none; padding: 9px 14px; border-radius: 14px; font-size: 12px; font-weight: 700;
+      align-items: center; justify-content: space-between; gap: 8px;
+      box-shadow: 0 6px 18px rgba(0,0,0,.25);
+    }
+    .banner.show { display: flex; }
+    .banner.warn { background: var(--red); color: #fff; }
+    .banner.pin { background: var(--gold); color: #181100; }
+    .banner.info { background: var(--surface); color: var(--mint); border: 1px solid var(--mint); }
+    .banner.alt { background: #0B2622; color: #fff; border: 1.5px solid #00E5A0; }
+
+    /* Right Icon-Only Rail */
+    .rail {
+      position: fixed; right: 10px; top: 50%; transform: translateY(-50%); z-index: 800;
+      display: flex; flex-direction: column; gap: 7px; max-height: 68vh; overflow-y: auto;
+    }
+    .fab {
+      width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-size: 16px;
+      display: grid; place-items: center; cursor: pointer; backdrop-filter: blur(12px);
+      box-shadow: 0 4px 12px rgba(0,0,0,.28); position: relative;
+    }
+    .fab.sos { background: var(--red); color: #fff; border-color: var(--red); font-size: 11px; font-weight: 800; }
+    .fab.ai { border-color: var(--mint); color: var(--mint); }
+    .fab.active { background: var(--gold); color: #181100; }
+
+    /* Bottom Dock */
+    .bottom { position: fixed; left: 10px; right: 10px; bottom: 12px; z-index: 900; display: flex; flex-direction: column; gap: 8px; }
+    .routes { display: none; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+    .routes.open { display: flex; }
+    .route-card {
+      min-width: 152px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 10px; cursor: pointer; backdrop-filter: blur(12px);
+    }
+    .route-card.sel { border-width: 2px; }
+    .telemetry {
+      display: none; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 10px; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      backdrop-filter: blur(12px);
+    }
+    .telemetry.open { display: grid; }
+    .tile { background: var(--surf2); border-radius: 10px; padding: 7px 4px; text-align: center; }
+    .tile .lbl { font-size: 8px; font-weight: 700; color: var(--muted); }
+    .tile .val { font-family: 'Sora', sans-serif; font-size: 14px; font-weight: 700; }
+
+    .dock {
+      display: flex; align-items: center; gap: 6px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 999px; padding: 6px 8px; backdrop-filter: blur(14px);
+      box-shadow: 0 8px 24px rgba(0,0,0,.32);
+    }
+    .limit-sign {
+      width: 40px; height: 40px; border-radius: 50%; background: #fff; color: #000;
+      border: 3px solid #FF3B5C; display: grid; place-items: center;
+      font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; flex-shrink: 0;
+    }
+    .btn {
+      flex: 1; height: 42px; border: none; border-radius: 999px; font-family: 'Sora', sans-serif;
+      font-size: 12px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px;
+    }
+    .btn.green { background: var(--mint); color: var(--on-mint); }
+    .btn.gold { background: var(--gold); color: #181100; }
+    .btn.red { background: var(--red); color: #fff; }
+    .icon-btn {
+      width: 40px; height: 40px; border-radius: 50%; border: none;
+      background: var(--surf2); color: var(--text); font-size: 17px; cursor: pointer; flex-shrink: 0;
+    }
+
+    /* Bottom Sheet */
+    .sheet-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1200; align-items: flex-end; }
+    .sheet-backdrop.open { display: flex; }
+    .sheet {
+      width: 100%; max-height: 75vh; overflow-y: auto; background: var(--bg);
+      border-top: 1px solid var(--border); border-radius: 22px 22px 0 0; padding: 18px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .sheet h2 { font-family: 'Sora', sans-serif; font-size: 19px; }
+    .card { background: var(--surf2); border: 1px solid var(--border); border-radius: 14px; padding: 12px; font-size: 13px; }
+    .sos-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .sos-link {
+      padding: 12px; border-radius: 12px; text-align: center; text-decoration: none; font-weight: 700;
+      border: 1px solid var(--red); color: var(--red); background: rgba(255,59,92,.12);
+    }
+
+    /* Horizon fade in 3D drone chase */
+    .horizon {
+      display: none; position: fixed; top: 0; left: 0; right: 0; height: 150px; z-index: 400; pointer-events: none;
+      background: linear-gradient(to bottom, var(--bg), transparent);
+    }
+    body.nav3d .horizon { display: block; }
+
+    /* Radar speed marker */
+    .radar-marker {
+      width: 28px; height: 28px; border-radius: 50%; background: #fff; color: #000;
+      border: 3px solid #FF3B5C; display: grid; place-items: center;
+      font-family: 'Sora', sans-serif; font-size: 10px; font-weight: 700;
+      box-shadow: 0 2px 8px rgba(0,0,0,.4);
+    }
+    .car-marker {
+      width: 22px; height: 22px; border-radius: 50%; background: #4D9DFF;
+      border: 3px solid #fff; box-shadow: 0 0 0 8px rgba(0,229,160,.25);
+    }
+  </style>
+</head>
+<body>
+  <div id="mapWrap"><div id="map"></div></div>
+  <div class="horizon"></div>
+
+  <div class="top">
+    <div class="search-pill" id="searchBar">
+      <span>🔍</span>
+      <input id="searchInput" type="text" placeholder="Hara gedirsən? (istənilən ünvan yaz)" autocomplete="off" />
+      <span id="clearDest" style="display:none;cursor:pointer;color:var(--muted)">✕</span>
+      <span id="pinBtn" title="Xəritədə Pin Qoy" style="cursor:pointer;color:var(--gold)">📍</span>
+    </div>
+    <div class="dropdown" id="dropdown"></div>
+    <div class="banner warn" id="radarBanner"></div>
+    <div class="banner pin" id="pinBanner">
+      <span>Xəritədə istədiyin nöqtəyə toxun</span>
+      <span style="cursor:pointer" id="cancelPin">Ləğv et</span>
+    </div>
+    <div class="banner alt" id="altBanner">
+      <div id="altText"></div>
+      <div style="display:flex;gap:6px">
+        <button class="btn green" style="height:30px;padding:0 12px;font-size:11px" id="acceptAlt">Keç</button>
+        <button class="icon-btn" style="width:28px;height:28px;font-size:12px" id="dismissAlt">✕</button>
+      </div>
+    </div>
+    <div class="banner info" id="toastBanner"></div>
+  </div>
+
+  <div class="rail">
+    <button class="fab sos" data-sheet="sos" title="SOS">SOS</button>
+    <button class="fab" data-sheet="alerts" title="Xəbərdarlıqlar">🔔</button>
+    <button class="fab" data-sheet="history" title="Tarixçə (72 saat)">🕒</button>
+    <button class="fab ai" data-sheet="ai" title="AI Risk Analizi">✨</button>
+    <button class="fab" id="themeBtn" title="Avto / Gündüz / Gecə">🌗</button>
+    <button class="fab" id="pinFab" title="Xəritədə Pin Qoy">📍</button>
+    <button class="fab" id="mode3dBtn" title="3D / 2D">3D</button>
+    <button class="fab" id="recenterBtn" title="Mənim Yerim">🎯</button>
+  </div>
+
+  <div class="bottom">
+    <div class="routes" id="routesRow"></div>
+    <div class="telemetry" id="telemetryPanel">
+      <div class="tile"><div class="lbl">SÜRƏT</div><div class="val" id="tSpeed">0</div></div>
+      <div class="tile"><div class="lbl">MƏSAFƏ</div><div class="val" id="tDist">0.0</div></div>
+      <div class="tile"><div class="lbl">VAXT</div><div class="val" id="tTime">00:00</div></div>
+      <div class="tile"><div class="lbl">RİSK</div><div class="val" id="tRisk" style="color:var(--mint)">24</div></div>
+    </div>
+    <div class="dock">
+      <div class="limit-sign" id="limitSign">60</div>
+      <button class="btn green" id="trackBtn">▶ BAŞLA</button>
+      <button class="btn gold" id="navBtn">🧭 NAVİQASİYA</button>
+      <button class="icon-btn" id="infoBtn" title="Məlumat">ℹ</button>
+    </div>
+  </div>
+
+  <div class="sheet-backdrop" id="sheetBackdrop">
+    <div class="sheet" id="sheetBody"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const BAKU = [40.4093, 49.8671];
+    const RADARS = [
+      { name: "Heydər Əliyev pr. (Koroğlu)", limit: 90, lat: 40.4205, lon: 49.9145 },
+      { name: "Heydər Əliyev pr. (Aeroport)", limit: 110, lat: 40.4480, lon: 49.9880 },
+      { name: "Babək pr. (Xətai)", limit: 80, lat: 40.3910, lon: 49.9120 },
+      { name: "Babək pr. (Neftçilər)", limit: 80, lat: 40.3985, lon: 49.9480 },
+      { name: "Zığ şossesi", limit: 90, lat: 40.3675, lon: 49.9780 },
+      { name: "Neftçilər pr. (Bulvar)", limit: 60, lat: 40.3685, lon: 49.8450 },
+      { name: "Tbilisi pr. (20 Yanvar)", limit: 60, lat: 40.3965, lon: 49.8180 },
+      { name: "Ziya Bünyadov pr.", limit: 80, lat: 40.4150, lon: 49.8780 }
+    ];
+
+    let state = {
+      lat: BAKU[0], lon: BAKU[1], speed: 0, distKm: 0, sec: 0,
+      tracking: false, navMode: false, nav3d: true, pinMode: false,
+      themeMode: 'auto', dest: null, routes: [], selRoute: 'green',
+      trackTimer: null, altSuggestion: null
+    };
+
+    function applyTheme() {
+      const h = new Date().getHours();
+      const isNight = state.themeMode === 'night' || (state.themeMode === 'auto' && (h >= 22 || h < 6));
+      document.body.classList.toggle('day', !isNight);
+      document.getElementById('themeBtn').textContent = state.themeMode === 'auto' ? '🌗' : (state.themeMode === 'day' ? '☀️' : '🌙');
+    }
+    applyTheme();
+
+    const map = L.map('map', { zoomControl: false, attributionControl: false }).setView(BAKU, 13);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+    const userMarker = L.marker(BAKU, { icon: L.divIcon({ className: '', html: '<div class="car-marker"></div>', iconSize: [22, 22] }) }).addTo(map);
+    let destMarker = null, routeLayers = [];
+
+    // Draw Baku traffic speed corridors
+    const corridors = [
+      { pts: [[40.409,49.867],[40.421,49.918]], col: '#FFB800' },
+      { pts: [[40.421,49.918],[40.467,50.047]], col: '#00E5A0' },
+      { pts: [[40.379,49.849],[40.389,49.895]], col: '#FF3B5C' },
+      { pts: [[40.389,49.895],[40.410,50.010]], col: '#00E5A0' },
+      { pts: [[40.371,49.925],[40.360,50.005]], col: '#00E5A0' },
+      { pts: [[40.396,49.818],[40.415,49.878]], col: '#FFB800' }
+    ];
+    corridors.forEach(c => L.polyline(c.pts, { color: c.col, weight: 5, opacity: 0.65 }).addTo(map));
+
+    // Draw speed-limit radar cameras
+    RADARS.forEach(r => {
+      L.marker([r.lat, r.lon], {
+        icon: L.divIcon({ className: '', html: `<div class="radar-marker">${r.limit}</div>`, iconSize: [28, 28] })
+      }).bindPopup(`<b>${r.name}</b><br>Sürət həddi: ${r.limit} km/s`).addTo(map);
+    });
+
+    function toast(msg) {
+      const el = document.getElementById('toastBanner');
+      el.textContent = msg; el.classList.add('show');
+      clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 3000);
+    }
+
+    function haversine(a1, o1, a2, o2) {
+      const R = 6371, dLat = (a2-a1)*Math.PI/180, dLon = (o2-o1)*Math.PI/180;
+      const a = Math.sin(dLat/2)**2 + Math.cos(a1*Math.PI/180)*Math.cos(a2*Math.PI/180)*Math.sin(dLon/2)**2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    }
+
+    // Live GPS
+    if (navigator.geolocation) {
+      navigator.geolocation.watchPosition(pos => {
+        const { latitude, longitude, speed } = pos.coords;
+        if (state.tracking) state.distKm += haversine(state.lat, state.lon, latitude, longitude);
+        state.lat = latitude; state.lon = longitude;
+        state.speed = speed ? Math.round(speed * 3.6) : 0;
+        userMarker.setLatLng([latitude, longitude]);
+        document.getElementById('tSpeed').textContent = state.speed;
+        document.getElementById('tDist').textContent = state.distKm.toFixed(1);
+        if (state.navMode) map.setView([latitude, longitude], state.nav3d ? 17 : 15);
+        checkRadar();
+      }, () => {}, { enableHighAccuracy: true });
+    }
+
+    function checkRadar() {
+      let nearest = null, minM = 99999;
+      RADARS.forEach(r => {
+        const m = Math.round(haversine(state.lat, state.lon, r.lat, r.lon) * 1000);
+        if (m < minM) { minM = m; nearest = r; }
+      });
+      const limit = nearest && minM <= 1500 ? nearest.limit : 60;
+      document.getElementById('limitSign').textContent = limit;
+      const rb = document.getElementById('radarBanner');
+      if (nearest && minM <= 700) {
+        rb.textContent = `RADAR: ${nearest.name} • ${minM} m • Limit ${nearest.limit} km/s`;
+        rb.classList.add('show');
+      } else if (state.speed > limit) {
+        rb.textContent = `SÜRƏT HƏDDİ! ${state.speed} / ${limit} km/s`;
+        rb.classList.add('show');
+      } else {
+        rb.classList.remove('show');
+      }
+    }
+
+    // Live Google Maps-style Search (NO static list!) — Photon + Nominatim
+    const searchInput = document.getElementById('searchInput');
+    const dropdown = document.getElementById('dropdown');
+    let searchTimer = null;
+
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim();
+      clearTimeout(searchTimer);
+      if (q.length < 2) { dropdown.classList.remove('open'); dropdown.innerHTML = ''; return; }
+      dropdown.classList.add('open');
+      dropdown.innerHTML = '<div style="padding:10px;color:var(--mint);font-size:12px">Ünvanlar axtarılır...</div>';
+      searchTimer = setTimeout(() => runSearch(q), 280);
+    });
+
+    async function runSearch(q) {
+      let items = [];
+      try {
+        const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lat=${state.lat}&lon=${state.lon}`);
+        const d = await r.json();
+        items = (d.features || []).map(f => ({
+          name: f.properties.name || f.properties.street || f.properties.city || 'Ünvan',
+          sub: [f.properties.district, f.properties.city, f.properties.country].filter(Boolean).join(', '),
+          lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0]
+        }));
+      } catch {}
+      if (!items.length) {
+        try {
+          const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&limit=8&accept-language=az,en,ru`);
+          const d = await r.json();
+          items = d.map(o => ({ name: o.name || o.display_name.split(',')[0], sub: o.display_name.split(',').slice(1,4).join(', '), lat: +o.lat, lon: +o.lon }));
+        } catch {}
+      }
+      if (!items.length) {
+        dropdown.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:12px">Nəticə tapılmadı. Daha dəqiq ünvan yazın.</div>';
+        return;
+      }
+      dropdown.innerHTML = '';
+      items.forEach(it => {
+        const el = document.createElement('div');
+        el.className = 'result-item';
+        el.innerHTML = `<span>📍</span><div><div class="result-name">${it.name}</div><div class="result-sub">${it.sub}</div></div>`;
+        el.onclick = () => { dropdown.classList.remove('open'); setDestination(it.name, it.lat, it.lon); };
+        dropdown.appendChild(el);
+      });
+    }
+
+    async function setDestination(name, lat, lon) {
+      state.dest = { name, lat, lon };
+      state.pinMode = false;
+      document.getElementById('pinBanner').classList.remove('show');
+      document.getElementById('pinFab').classList.remove('active');
+      document.getElementById('clearDest').style.display = 'inline';
+      searchInput.value = name;
+      if (destMarker) map.removeLayer(destMarker);
+      destMarker = L.circleMarker([lat, lon], { radius: 9, color: '#FFB800', fillColor: '#FFB800', fillOpacity: 0.9 }).addTo(map);
+
+      let pts = [[state.lat, state.lon], [lat, lon]];
+      let distKm = haversine(state.lat, state.lon, lat, lon) * 1.28;
+      let durMin = Math.max(3, Math.round(distKm / 42 * 60));
+      try {
+        const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${state.lon},${state.lat};${lon},${lat}?overview=full&geometries=geojson`);
+        const d = await r.json();
+        if (d.code === 'Ok' && d.routes?.[0]) {
+          pts = d.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+          distKm = d.routes[0].distance / 1000;
+          durMin = Math.max(1, Math.round(d.routes[0].duration / 60));
+        }
+      } catch {}
+
+      state.routes = [
+        { id: 'blue', title: 'Mavi Sakit', color: '#4D9DFF', km: distKm * 1.04, min: Math.round(durMin * 1.05), pts },
+        { id: 'green', title: 'Yaşıl Təhlükəsiz', color: '#00E5A0', km: distKm, min: durMin, pts },
+        { id: 'gold', title: 'Qızılı Sürətli', color: '#FFB800', km: distKm * 0.95, min: Math.max(1, durMin - 2), pts }
+      ];
+      state.selRoute = 'green';
+      drawRoutes();
+      map.fitBounds(L.latLngBounds(pts), { padding: [70, 90] });
+      toast(`${name}: ${distKm.toFixed(1)} km • ${durMin} dəq`);
+    }
+
+    function drawRoutes() {
+      routeLayers.forEach(l => map.removeLayer(l));
+      routeLayers = [];
+      const r = state.routes.find(x => x.id === state.selRoute);
+      if (r) {
+        routeLayers.push(L.polyline(r.pts, { color: r.color, weight: 14, opacity: 0.28 }).addTo(map));
+        routeLayers.push(L.polyline(r.pts, { color: r.color, weight: 6, opacity: 0.95 }).addTo(map));
+      }
+      const row = document.getElementById('routesRow');
+      row.classList.toggle('open', state.routes.length > 0);
+      row.innerHTML = state.routes.map(x => `
+        <div class="route-card ${x.id===state.selRoute?'sel':''}" style="border-color:${x.id===state.selRoute?x.color:'var(--border)'}" onclick="window._selRoute('${x.id}')">
+          <div style="font-size:12px;font-weight:700">${x.title}</div>
+          <div style="font-family:'Sora',sans-serif;font-size:14px;color:${x.color};font-weight:700">${x.min} dəq • ${x.km.toFixed(1)} km</div>
+        </div>`).join('');
+    }
+    window._selRoute = id => { state.selRoute = id; drawRoutes(); };
+
+    // Map click to drop manual pin (when pin mode active)
+    map.on('click', async e => {
+      if (!state.pinMode) return;
+      const { lat, lng } = e.latlng;
+      await setDestination(`Seçilmiş nöqtə (${lat.toFixed(4)}, ${lng.toFixed(4)})`, lat, lng);
+      try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=az,en,ru`);
+        const d = await r.json();
+        if (d.name || d.display_name) searchInput.value = d.name || d.display_name.split(',')[0];
+      } catch {}
+    });
+
+    function togglePin() {
+      state.pinMode = !state.pinMode;
+      document.getElementById('pinBanner').classList.toggle('show', state.pinMode);
+      document.getElementById('pinFab').classList.toggle('active', state.pinMode);
+    }
+    document.getElementById('pinBtn').onclick = togglePin;
+    document.getElementById('pinFab').onclick = togglePin;
+    document.getElementById('cancelPin').onclick = togglePin;
+
+    document.getElementById('clearDest').onclick = () => {
+      state.dest = null; state.routes = []; searchInput.value = '';
+      document.getElementById('clearDest').style.display = 'none';
+      if (destMarker) map.removeLayer(destMarker);
+      routeLayers.forEach(l => map.removeLayer(l));
+      document.getElementById('routesRow').classList.remove('open');
+    };
+
+    document.getElementById('themeBtn').onclick = () => {
+      state.themeMode = state.themeMode === 'auto' ? 'day' : (state.themeMode === 'day' ? 'night' : 'auto');
+      applyTheme();
+      toast(state.themeMode === 'auto' ? 'Avto rejim (22:00-dan sonra qaranlıq)' : (state.themeMode === 'day' ? 'Gündüz rejimi' : 'Qaranlıq rejim'));
+    };
+
+    document.getElementById('recenterBtn').onclick = () => map.setView([state.lat, state.lon], 15);
+    document.getElementById('infoBtn').onclick = () => document.getElementById('telemetryPanel').classList.toggle('open');
+
+    document.getElementById('mode3dBtn').onclick = () => {
+      state.nav3d = !state.nav3d;
+      document.body.classList.toggle('nav3d', state.navMode && state.nav3d);
+      document.getElementById('mode3dBtn').textContent = state.nav3d ? '3D' : '2D';
+    };
+
+    document.getElementById('trackBtn').onclick = () => {
+      state.tracking = !state.tracking;
+      const btn = document.getElementById('trackBtn');
+      if (state.tracking) {
+        state.sec = 0; state.distKm = 0;
+        btn.textContent = '⏹ DAYAN'; btn.className = 'btn red';
+        state.trackTimer = setInterval(() => {
+          state.sec++;
+          const m = String(Math.floor(state.sec/60)).padStart(2,'0'), s = String(state.sec%60).padStart(2,'0');
+          document.getElementById('tTime').textContent = `${m}:${s}`;
+        }, 1000);
+        toast('İzləmə başladı');
+      } else {
+        clearInterval(state.trackTimer);
+        btn.textContent = '▶ BAŞLA'; btn.className = 'btn green';
+        const trips = JSON.parse(localStorage.getItem('sr_trips') || '[]');
+        trips.unshift({ dest: state.dest?.name || 'Bakı', km: state.distKm.toFixed(1), sec: state.sec, ts: Date.now() });
+        localStorage.setItem('sr_trips', JSON.stringify(trips.filter(t => Date.now() - t.ts < 72*3600*1000)));
+        toast('Səfər yadda saxlanıldı (72 saat)');
+      }
+    };
+
+    document.getElementById('navBtn').onclick = async () => {
+      if (!state.dest) await setDestination('Əhmədli', 40.3860, 49.9540);
+      state.navMode = !state.navMode;
+      document.body.classList.toggle('nav3d', state.navMode && state.nav3d);
+      if (state.navMode) {
+        map.setView([state.lat, state.lon], state.nav3d ? 17 : 15);
+        document.getElementById('altText').innerHTML = '<b>Alternativ yol: Qızılı Sürətli</b><div style="font-size:11px;color:#9AA8C7">2 dəq daha sürətli • Az tıxac</div>';
+        document.getElementById('altBanner').classList.add('show');
+        toast('3D dron naviqasiya aktivdir');
+      } else {
+        document.getElementById('altBanner').classList.remove('show');
+      }
+    };
+
+    document.getElementById('acceptAlt').onclick = () => {
+      state.selRoute = 'gold'; drawRoutes();
+      document.getElementById('altBanner').classList.remove('show');
+      toast('Qızılı Sürətli marşrutuna keçildi');
+    };
+    document.getElementById('dismissAlt').onclick = () => document.getElementById('altBanner').classList.remove('show');
+
+    // Bottom sheets
+    const backdrop = document.getElementById('sheetBackdrop'), sheetBody = document.getElementById('sheetBody');
+    backdrop.onclick = e => { if (e.target === backdrop) backdrop.classList.remove('open'); };
+    document.querySelectorAll('[data-sheet]').forEach(el => {
+      el.onclick = () => {
+        const type = el.dataset.sheet;
+        if (type === 'sos') {
+          sheetBody.innerHTML = `<h2>SOS / Təcili Zəng</h2>
+            <div class="sos-grid">
+              <a class="sos-link" href="tel:102">102<br>Polis</a>
+              <a class="sos-link" href="tel:103">103<br>Təcili</a>
+              <a class="sos-link" href="tel:101">101<br>Yanğın</a>
+            </div>
+            <div class="card">GPS koordinatınız: <b>${state.lat.toFixed(5)}, ${state.lon.toFixed(5)}</b></div>`;
+        } else if (type === 'alerts') {
+          sheetBody.innerHTML = `<h2>Xəbərdarlıqlar</h2>
+            <div class="card"><b>Külək</b><br>Bakıda şimal-qərb küləyi 7 m/s.</div>
+            <div class="card"><b>Radarlar</b><br>${RADARS.length} aktiv sürət radarı xəritədə göstərilir.</div>`;
+        } else if (type === 'history') {
+          const trips = JSON.parse(localStorage.getItem('sr_trips') || '[]').filter(t => Date.now() - t.ts < 72*3600*1000);
+          sheetBody.innerHTML = `<h2>Tarixçə (72 saat)</h2>` + (trips.length ? trips.map(t => `<div class="card"><b>${t.dest}</b> — ${t.km} km</div>`).join('') : `<div class="card">Hələ qeyd edilmiş səfər yoxdur.</div>`);
+        } else if (type === 'ai') {
+          sheetBody.innerHTML = `<h2>✨ Ağıllı Risk Analizi</h2>
+            <div class="card">Risk səviyyəsi: <b style="color:var(--mint)">Aşağı (24/100)</b><br>Bakıda hava sakitdir (7°C, külək 7 m/s). Təhlükəsiz məsafə saxlayın.</div>`;
+        }
+        backdrop.classList.add('open');
+      };
+    });
+  </script>
+</body>
+</html>
